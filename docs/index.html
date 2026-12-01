@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>一键导入到 Scripting - IPv6 一键复制</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      background: #0d1117;
+      color: #f0f6fc;
+      padding: 24px;
+    }
+    .card {
+      max-width: 420px;
+      width: 100%;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 16px;
+      padding: 28px 24px;
+      text-align: center;
+      box-sizing: border-box;
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 14px; color: #8b949e; margin: 0 0 24px; line-height: 1.6; }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px 16px;
+      border-radius: 12px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 16px;
+      box-sizing: border-box;
+      margin-bottom: 12px;
+    }
+    .primary { background: #0a84ff; color: #fff; }
+    .secondary { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; font-size: 14px; }
+    .repo { font-size: 13px; color: #8b949e; text-decoration: none; }
+    .repo:hover { text-decoration: underline; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>IPv6 一键复制</h1>
+    <p>正在唤起 Scripting App 导入脚本…<br />如果未自动弹窗，请点击下方按钮。</p>
+    <a id="importBtn" class="btn primary" href="#">一键导入到 Scripting</a>
+    <a id="downloadBtn" class="btn secondary" href="#">直接下载 .scripting 文件</a>
+    <a id="repoBtn" class="repo" href="https://github.com/shzxm/scripting-ipv6-copy">查看 GitHub 仓库</a>
+  </div>
+
+  <script>
+    const FALLBACK_USER = "shzxm";
+    const FALLBACK_REPO = "scripting-ipv6-copy";
+
+    const isGithubIo = location.hostname.endsWith(".github.io");
+    const user = isGithubIo ? location.hostname.split(".")[0] : FALLBACK_USER;
+    const repo = isGithubIo
+      ? (location.pathname.split("/").filter(Boolean)[0] || FALLBACK_REPO)
+      : FALLBACK_REPO;
+
+    const rawUrl = `https://raw.githubusercontent.com/${user}/${repo}/main/dist/IPv6Copy.scripting`;
+    const schemeUrl = `scripting://import_scripts?urls=${encodeURIComponent(JSON.stringify([rawUrl]))}`;
+
+    document.getElementById("importBtn").href = schemeUrl;
+    document.getElementById("downloadBtn").href = rawUrl;
+    document.getElementById("repoBtn").href = `https://github.com/${user}/${repo}`;
+
+    setTimeout(() => {
+      window.location.href = schemeUrl;
+    }, 250);
+  </script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{
+  "name": "IPv6 一键复制",
+  "icon": "network",
+  "color": "rgba(10, 132, 255, 1)",
+  "version": "1.0.0",
+  "author": {
+    "name": "shzxm",
+    "homepage": "https://github.com/shzxm/scripting-ipv6-copy"
+  },
+  "description": "一键复制当前热点或自定义接口的本机 IPv6 地址，支持 http/https 格式与端口选择",
+  "contributors": [],
+  "localizedNames": null,
+  "localizedDescriptions": null,
+  "remoteResource": null,
+  "runInApp": true
+}
