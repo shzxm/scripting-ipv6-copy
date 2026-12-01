@@ -2,7 +2,7 @@
   "name": "IPv6 一键复制",
   "icon": "network",
   "color": "rgba(10, 132, 255, 1)",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": {
     "name": "shzxm",
     "homepage": "https://github.com/shzxm/scripting-ipv6-copy"

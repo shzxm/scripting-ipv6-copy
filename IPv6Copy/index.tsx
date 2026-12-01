@@ -23,12 +23,13 @@ import {
 } from "scripting"
 
 type ProtocolType = "http" | "https"
+type IPv6Scope = "global" | "ula" | "link-local"
 
 interface IPv6Item {
   iface: string
   address: string
   cidr: string | null
-  scope: "global" | "ula" | "link-local"
+  scope: IPv6Scope
   scopeLabel: string
 }
 
@@ -44,9 +45,10 @@ const PRESET_INTERFACES = [
   { name: "bridge100", label: "bridge100 · 热点" },
   { name: "en0", label: "en0 · Wi-Fi" },
   { name: "pdp_ip0", label: "pdp_ip0 · 蜂窝" },
+  { name: "pdp_ip1", label: "pdp_ip1 · 副卡" },
 ]
 
-const PRESET_PORTS = ["80", "443", "8080", "8443"]
+const PRESET_PORTS = ["80", "443", "8080", "8443", "5000", ""]
 
 function classifyIPv6(
   rawAddr: string
@@ -64,10 +66,16 @@ function classifyIPv6(
   return { address, scope: "global", scopeLabel: "公网 GUA" }
 }
 
-function scopePriority(scope: IPv6Item["scope"]): number {
+function scopePriority(scope: IPv6Scope): number {
   if (scope === "global") return 0
   if (scope === "ula") return 1
   return 2
+}
+
+function scopeColor(scope: IPv6Scope): string {
+  if (scope === "global") return "#34C759"
+  if (scope === "ula") return "#0A84FF"
+  return "#FF9F0A"
 }
 
 function readDeviceIPv6(): {
@@ -88,9 +96,10 @@ function readDeviceIPv6(): {
       const seen = new Set<string>()
 
       for (const item of entries) {
-        if (!item || item.isInternal || item.family !== "IPv6" || !item.address) {
-          continue
-        }
+        if (!item || item.isInternal || !item.address) continue
+        const family = String(item.family ?? "").toUpperCase()
+        if (family !== "IPV6" && family !== "6") continue
+
         const parsed = classifyIPv6(String(item.address))
         if (!parsed || seen.has(parsed.address)) continue
 
@@ -128,6 +137,12 @@ function formatIPv6Url(
     : `${protocol}://[${ipv6}]`
 }
 
+function nowClock(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 function IPv6CopyView() {
   const dismiss = Navigation.useDismiss()
 
@@ -150,14 +165,17 @@ function IPv6CopyView() {
 
   const [byInterface, setByInterface] = useState<Record<string, IPv6Item[]>>({})
   const [loadError, setLoadError] = useState<string>("")
-  const [lastCopied, setLastCopied] = useState<string>("")
+  const [statusMsg, setStatusMsg] = useState<string>("")
   const [toastVisible, setToastVisible] = useState<boolean>(false)
   const [toastMessage, setToastMessage] = useState<string>("")
   const [fetchingPublic, setFetchingPublic] = useState<boolean>(false)
   const [autoCopiedOnce, setAutoCopiedOnce] = useState<boolean>(false)
 
   useEffect(() => {
-    Storage.set(KEYS.IFACE, iface.trim() || "bridge100")
+    const trimmed = iface.trim()
+    if (trimmed) {
+      Storage.set(KEYS.IFACE, trimmed)
+    }
   }, [iface])
 
   useEffect(() => {
@@ -176,19 +194,30 @@ function IPv6CopyView() {
     Storage.set(KEYS.AUTO_COPY, autoCopy)
   }, [autoCopy])
 
-  const showToast = (msg: string) => {
+  const notifyToast = (msg: string) => {
     setToastMessage(msg)
     setToastVisible(true)
   }
 
-  const refreshInterfaces = async () => {
+  const refreshInterfaces = async (showFeedback = false) => {
     const res = readDeviceIPv6()
     setByInterface(res.byInterface)
     setLoadError(res.error)
+    if (showFeedback) {
+      try {
+        HapticFeedback.lightImpact()
+      } catch {}
+      const count = Object.keys(res.byInterface).length
+      const msg = res.error
+        ? res.error
+        : `已刷新网卡 (${nowClock()}) · 检测到 ${count} 个 IPv6 接口`
+      setStatusMsg(msg)
+      notifyToast(res.error ? "网卡刷新失败" : `已刷新 · ${count} 个 IPv6 接口`)
+    }
   }
 
   useEffect(() => {
-    void refreshInterfaces()
+    void refreshInterfaces(false)
   }, [])
 
   const targetIface = iface.trim()
@@ -205,14 +234,22 @@ function IPv6CopyView() {
   }, [rawList, includeLinkLocal])
 
   const primaryItem = matchedList[0] ?? null
-  const formattedUrl = primaryItem
-    ? formatIPv6Url(primaryItem.address, protocol, port)
+  const primaryIPv6 = primaryItem?.address ?? ""
+  const formattedUrl = primaryIPv6
+    ? formatIPv6Url(primaryIPv6, protocol, port)
     : ""
 
-  const detectedIfaceNames = useMemo(
-    () => Object.keys(byInterface).sort(),
-    [byInterface]
-  )
+  const detectedIfaceNames = useMemo(() => {
+    const order = ["bridge100", "en0", "pdp_ip0", "pdp_ip1"]
+    return Object.keys(byInterface).sort((a, b) => {
+      const ia = order.indexOf(a)
+      const ib = order.indexOf(b)
+      if (ia !== -1 || ib !== -1) {
+        return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib)
+      }
+      return a.localeCompare(b)
+    })
+  }, [byInterface])
 
   const copyText = async (text: string) => {
     if (!text) return
@@ -220,9 +257,8 @@ function IPv6CopyView() {
     try {
       HapticFeedback.notificationSuccess()
     } catch {}
-    const now = new Date().toLocaleTimeString()
-    setLastCopied(`已复制 (${now})：${text}`)
-    showToast(`已复制 ${text}`)
+    setStatusMsg(`已复制 (${nowClock()})：${text}`)
+    notifyToast(`已复制 ${text}`)
   }
 
   useEffect(() => {
@@ -233,7 +269,9 @@ function IPv6CopyView() {
   }, [autoCopy, autoCopiedOnce, formattedUrl])
 
   const fetchPublicIPv6AndCopy = async () => {
+    if (fetchingPublic) return
     setFetchingPublic(true)
+    setStatusMsg("正在查询出口公网 IPv6…")
     const controller = new AbortController()
     const timer = setTimeout(() => {
       try {
@@ -245,16 +283,19 @@ function IPv6CopyView() {
       const resp = await fetch("https://6.ipw.cn", {
         method: "GET",
         signal: controller.signal,
+        headers: { "Cache-Control": "no-cache" },
       })
       const ip = (await resp.text()).trim()
-      if (!ip.includes(":")) {
-        showToast("未检测到公网 IPv6 出口")
+      if (!resp.ok || !ip.includes(":")) {
+        setStatusMsg("未检测到公网 IPv6 出口")
+        notifyToast("未检测到公网 IPv6 出口")
         return
       }
       const url = formatIPv6Url(ip, protocol, port)
       await copyText(url)
     } catch {
-      showToast("公网 IPv6 查询失败，请检查网络")
+      setStatusMsg("公网 IPv6 查询失败，请检查当前网络是否支持 IPv6")
+      notifyToast("公网 IPv6 查询失败")
     } finally {
       clearTimeout(timer)
       setFetchingPublic(false)
@@ -266,7 +307,7 @@ function IPv6CopyView() {
       <List
         navigationTitle="IPv6 一键复制"
         navigationBarTitleDisplayMode="inline"
-        refreshable={refreshInterfaces}
+        refreshable={() => refreshInterfaces(true)}
         toast={{
           isPresented: toastVisible,
           onChanged: setToastVisible,
@@ -280,7 +321,9 @@ function IPv6CopyView() {
             <Button
               title="刷新"
               systemImage="arrow.clockwise"
-              action={refreshInterfaces}
+              action={() => {
+                void refreshInterfaces(true)
+              }}
             />
           ),
           keyboard: (
@@ -304,7 +347,7 @@ function IPv6CopyView() {
               当前结果 · {targetIface || "未设置接口"}
             </Text>
           }
-          footer={lastCopied ? <Text>{lastCopied}</Text> : undefined}
+          footer={statusMsg ? <Text>{statusMsg}</Text> : undefined}
         >
           {formattedUrl && primaryItem ? (
             <VStack alignment="leading" spacing={6}>
@@ -315,23 +358,33 @@ function IPv6CopyView() {
               >
                 {formattedUrl}
               </Text>
-              <Text font="caption" foregroundStyle="secondaryLabel">
-                {primaryItem.scopeLabel} · 当前接口共 {matchedList.length} 个可用 IPv6
-              </Text>
+              <HStack spacing={6}>
+                <Text
+                  font="caption"
+                  fontWeight="medium"
+                  foregroundStyle={scopeColor(primaryItem.scope)}
+                >
+                  {primaryItem.scopeLabel}
+                </Text>
+                <Text font="caption" foregroundStyle="secondaryLabel">
+                  · 当前接口共 {matchedList.length} 个可用 IPv6
+                </Text>
+              </HStack>
             </VStack>
           ) : (
-            <VStack alignment="leading" spacing={6}>
-              <Text foregroundStyle="secondaryLabel">
+            <VStack alignment="leading" spacing={8}>
+              <Text font="subheadline" foregroundStyle="secondaryLabel">
                 {loadError
                   ? loadError
                   : hiddenLinkLocalCount > 0
-                    ? `接口 "${targetIface}" 仅检测到 ${hiddenLinkLocalCount} 个 fe80 链路本地地址，开启下方「包含 fe80」即可显示。`
+                    ? `接口 "${targetIface}" 仅检测到 ${hiddenLinkLocalCount} 个 fe80 链路本地地址，开启「包含 fe80」即可显示。`
                     : `接口 "${targetIface}" 暂未获取到 IPv6 地址，可在下方切换接口或下拉刷新。`}
               </Text>
               {hiddenLinkLocalCount > 0 ? (
                 <Button
                   title="显示 fe80 链路本地地址"
                   buttonStyle="bordered"
+                  buttonBorderShape="capsule"
                   controlSize="small"
                   action={() => setIncludeLinkLocal(true)}
                 />
@@ -340,7 +393,9 @@ function IPv6CopyView() {
           )}
 
           <Button
-            action={() => void copyText(formattedUrl)}
+            action={() => {
+              void copyText(formattedUrl)
+            }}
             disabled={!formattedUrl}
           >
             <HStack spacing={8}>
@@ -352,7 +407,7 @@ function IPv6CopyView() {
                 font="headline"
                 foregroundStyle={formattedUrl ? "systemBlue" : "secondaryLabel"}
               >
-                一键复制当前地址
+                一键复制格式化地址
               </Text>
               <Spacer />
               <Text font="caption" foregroundStyle="secondaryLabel">
@@ -361,9 +416,19 @@ function IPv6CopyView() {
               </Text>
             </HStack>
           </Button>
+
+          {primaryIPv6 ? (
+            <Button
+              title="仅复制纯 IPv6 地址"
+              systemImage="text.cursor"
+              action={() => {
+                void copyText(primaryIPv6)
+              }}
+            />
+          ) : null}
         </Section>
 
-        <Section header={<Text>输出格式与端口</Text>}>
+        <Section header={<Text textCase={null}>输出格式与端口</Text>}>
           <Picker
             title="协议"
             value={protocol}
@@ -376,7 +441,7 @@ function IPv6CopyView() {
 
           <TextField
             title="端口"
-            prompt="留空则不带端口"
+            prompt="留空则不带端口（如 8080）"
             value={port}
             onChanged={(val: string) =>
               setPort(val.replace(/[^\d]/g, "").slice(0, 5))
@@ -384,32 +449,38 @@ function IPv6CopyView() {
             keyboardType="numberPad"
           />
 
-          <FlowLayout spacing={8}>
-            {PRESET_PORTS.map((p) => (
-              <Button
-                key={p}
-                title={p}
-                buttonStyle={port === p ? "borderedProminent" : "bordered"}
-                buttonBorderShape="capsule"
-                controlSize="small"
-                action={() => setPort(p)}
-              />
-            ))}
-            <Button
-              title="无端口"
-              buttonStyle={port === "" ? "borderedProminent" : "bordered"}
-              buttonBorderShape="capsule"
-              controlSize="small"
-              action={() => setPort("")}
-            />
-          </FlowLayout>
+          <VStack alignment="leading" spacing={6}>
+            <Text font="caption" foregroundStyle="secondaryLabel">
+              快捷端口
+            </Text>
+            <FlowLayout spacing={8}>
+              {PRESET_PORTS.map((p) => {
+                const isSelected = port.trim() === p
+                return (
+                  <Button
+                    key={p || "none"}
+                    title={p || "无端口"}
+                    buttonStyle={isSelected ? "borderedProminent" : "bordered"}
+                    buttonBorderShape="capsule"
+                    controlSize="small"
+                    action={() => {
+                      setPort(p)
+                      try {
+                        HapticFeedback.selection()
+                      } catch {}
+                    }}
+                  />
+                )
+              })}
+            </FlowLayout>
+          </VStack>
         </Section>
 
         <Section
-          header={<Text>网络接口</Text>}
+          header={<Text textCase={null}>网络接口</Text>}
           footer={
             <Text>
-              个人热点网桥通常为 bridge100；手机开启热点时蜂窝公网 IPv6 通常在 pdp_ip0；连接 Wi-Fi 或他人热点时为 en0。
+              个人热点网桥通常为 bridge100；手机开启热点时蜂窝公网 IPv6 通常在 pdp_ip0；连接 Wi-Fi 或他人热点时为 en0。下拉列表可随时刷新。
             </Text>
           }
         >
@@ -418,47 +489,58 @@ function IPv6CopyView() {
             prompt="如 bridge100 / en0 / pdp_ip0"
             value={iface}
             onChanged={setIface}
+            keyboardType="asciiCapable"
             autocorrectionDisabled
           />
 
-          <VStack alignment="leading" spacing={8}>
+          <VStack alignment="leading" spacing={6}>
             <Text font="caption" foregroundStyle="secondaryLabel">
               常用接口
             </Text>
             <FlowLayout spacing={8}>
-              {PRESET_INTERFACES.map((item) => (
-                <Button
-                  key={item.name}
-                  title={item.label}
-                  buttonStyle={
-                    targetIface === item.name ? "borderedProminent" : "bordered"
-                  }
-                  buttonBorderShape="capsule"
-                  controlSize="small"
-                  action={() => setIface(item.name)}
-                />
-              ))}
+              {PRESET_INTERFACES.map((item) => {
+                const isSelected = targetIface === item.name
+                return (
+                  <Button
+                    key={item.name}
+                    title={item.label}
+                    buttonStyle={isSelected ? "borderedProminent" : "bordered"}
+                    buttonBorderShape="capsule"
+                    controlSize="small"
+                    action={() => {
+                      setIface(item.name)
+                      try {
+                        HapticFeedback.selection()
+                      } catch {}
+                    }}
+                  />
+                )
+              })}
             </FlowLayout>
           </VStack>
 
           {detectedIfaceNames.length > 0 ? (
-            <VStack alignment="leading" spacing={8}>
+            <VStack alignment="leading" spacing={6}>
               <Text font="caption" foregroundStyle="secondaryLabel">
                 当前设备检测到带 IPv6 的接口（共 {detectedIfaceNames.length} 个）
               </Text>
               <FlowLayout spacing={8}>
                 {detectedIfaceNames.map((name) => {
                   const count = byInterface[name]?.length ?? 0
+                  const isSelected = targetIface === name
                   return (
                     <Button
                       key={name}
                       title={`${name} (${count})`}
-                      buttonStyle={
-                        targetIface === name ? "borderedProminent" : "bordered"
-                      }
+                      buttonStyle={isSelected ? "borderedProminent" : "bordered"}
                       buttonBorderShape="capsule"
                       controlSize="small"
-                      action={() => setIface(name)}
+                      action={() => {
+                        setIface(name)
+                        try {
+                          HapticFeedback.selection()
+                        } catch {}
+                      }}
                     />
                   )
                 })}
@@ -478,15 +560,29 @@ function IPv6CopyView() {
             {matchedList.map((item) => {
               const url = formatIPv6Url(item.address, protocol, port)
               return (
-                <Button key={item.address} action={() => void copyText(url)}>
+                <Button
+                  key={item.address}
+                  action={() => {
+                    void copyText(url)
+                  }}
+                >
                   <VStack alignment="leading" spacing={3}>
                     <Text font="footnote" fontDesign="monospaced">
                       {url}
                     </Text>
-                    <Text font="caption" foregroundStyle="secondaryLabel">
-                      {item.scopeLabel}
-                      {item.cidr ? ` · ${item.cidr}` : ""}
-                    </Text>
+                    <HStack spacing={6}>
+                      <Text
+                        font="caption"
+                        foregroundStyle={scopeColor(item.scope)}
+                      >
+                        {item.scopeLabel}
+                      </Text>
+                      {item.cidr ? (
+                        <Text font="caption" foregroundStyle="secondaryLabel">
+                          · {item.cidr}
+                        </Text>
+                      ) : null}
+                    </HStack>
                   </VStack>
                 </Button>
               )
@@ -494,7 +590,7 @@ function IPv6CopyView() {
           </Section>
         ) : null}
 
-        <Section header={<Text>选项与备选</Text>}>
+        <Section header={<Text textCase={null}>选项与备选</Text>}>
           <Toggle
             title="包含 fe80 链路本地地址"
             value={includeLinkLocal}
@@ -513,7 +609,9 @@ function IPv6CopyView() {
             }
             systemImage="globe"
             disabled={fetchingPublic}
-            action={() => void fetchPublicIPv6AndCopy()}
+            action={() => {
+              void fetchPublicIPv6AndCopy()
+            }}
           />
         </Section>
       </List>
